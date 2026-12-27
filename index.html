@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#090d18" />
+    <meta
+      name="description"
+      content="Record five seconds of your past and use your echo to solve five time-bending puzzles."
+    />
+    <link rel="icon" href="data:," />
+    <title>Echo Shift — Your past is your greatest weapon</title>
+  </head>
+  <body>
+    <main class="shell">
+      <header class="brand">
+        <span class="brand-mark" aria-hidden="true">◈</span>
+        <span>ECHO <b>SHIFT</b></span>
+      </header>
+      <section class="game-frame" aria-label="Echo Shift game">
+        <div id="game-container"></div>
+        <div class="mobile-controls" aria-label="Touch controls">
+          <div class="dpad">
+            <button type="button" data-control="up" aria-label="Move up">▲</button>
+            <button type="button" data-control="left" aria-label="Move left">◀</button>
+            <button type="button" data-control="down" aria-label="Move down">▼</button>
+            <button type="button" data-control="right" aria-label="Move right">▶</button>
+          </div>
+          <div class="action-pad">
+            <button type="button" data-control="record" class="record-button">HOLD · RECORD</button>
+            <button type="button" data-control="replay" class="replay-button">REPLAY ECHO</button>
+          </div>
+        </div>
+      </section>
+      <footer>WASD / ARROWS MOVE <i>·</i> HOLD R RECORD <i>·</i> E REPLAY <i>·</i> ESC MENU</footer>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

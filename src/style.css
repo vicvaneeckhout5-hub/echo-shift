@@ -1,0 +1,185 @@
+:root {
+  font-family: 'Space Grotesk', sans-serif;
+  color: #e8f1ff;
+  background: #090d18;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+  background:
+    radial-gradient(ellipse at 50% 28%, rgba(35, 57, 91, 0.28), transparent 56%),
+    #090d18;
+}
+
+button {
+  font: inherit;
+}
+
+.shell {
+  width: min(100% - 32px, 1120px);
+  margin: 0 auto;
+  padding: 22px 0 16px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 15px 4px;
+  color: #f3f7ff;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+}
+
+.brand b {
+  color: #90f4df;
+  font-weight: 600;
+}
+
+.brand-mark {
+  color: #90f4df;
+  font-size: 24px;
+}
+
+.game-frame {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgba(135, 174, 218, 0.22);
+  border-radius: 12px;
+  background: #0c1220;
+  box-shadow: 0 28px 90px rgba(0, 0, 0, 0.42), 0 0 50px rgba(57, 136, 153, 0.08);
+}
+
+#game-container {
+  width: 100%;
+  line-height: 0;
+}
+
+#game-container canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  touch-action: none;
+}
+
+footer {
+  padding: 13px 4px 0;
+  color: #657187;
+  font-family: 'DM Mono', monospace;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-align: center;
+}
+
+footer i {
+  padding: 0 7px;
+  color: #91f3df;
+  font-style: normal;
+}
+
+.mobile-controls {
+  display: none;
+}
+
+@media (max-width: 680px), (pointer: coarse) {
+  .shell {
+    width: calc(100% - 16px);
+    padding-top: 10px;
+  }
+
+  .brand {
+    margin-bottom: 9px;
+    font-size: 12px;
+  }
+
+  .game-frame {
+    border-radius: 8px;
+  }
+
+  .mobile-controls.visible {
+    position: absolute;
+    right: 12px;
+    bottom: 12px;
+    left: 12px;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    pointer-events: none;
+  }
+
+  .mobile-controls button {
+    min-width: 44px;
+    min-height: 42px;
+    border: 1px solid rgba(185, 222, 242, 0.27);
+    border-radius: 10px;
+    color: #dceaff;
+    background: rgba(15, 26, 42, 0.84);
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    pointer-events: auto;
+  }
+
+  .dpad {
+    display: grid;
+    grid-template-columns: repeat(3, 44px);
+    grid-template-rows: repeat(2, 42px);
+    gap: 5px;
+  }
+
+  .dpad [data-control='up'] {
+    grid-column: 2;
+  }
+
+  .dpad [data-control='left'] {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  .dpad [data-control='down'] {
+    grid-column: 2;
+    grid-row: 2;
+  }
+
+  .dpad [data-control='right'] {
+    grid-column: 3;
+    grid-row: 2;
+  }
+
+  .action-pad {
+    display: grid;
+    gap: 7px;
+  }
+
+  .action-pad button {
+    min-width: 116px;
+    min-height: 40px;
+    font-family: 'DM Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 0.06em;
+  }
+
+  .action-pad .record-button {
+    border-color: rgba(255, 121, 145, 0.55);
+    color: #ffb1c0;
+  }
+
+  .action-pad .replay-button {
+    border-color: rgba(113, 236, 214, 0.5);
+    color: #91f3df;
+  }
+
+  footer {
+    font-size: 8px;
+    line-height: 1.8;
+  }
+}
