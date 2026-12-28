@@ -1,6 +1,6 @@
 # Echo Shift
 
-A five-level Phaser puzzle game. Record up to five seconds of movement and replay it as an echo that holds a pressure plate while you move through the gate.
+A 30-level Phaser puzzle adventure across five fractured dimensions. Record up to five seconds of movement and replay echoes to activate switches, cross timed gates, navigate portals, and reach each exit.
 
 ## Requirements
 
