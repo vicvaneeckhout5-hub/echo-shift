@@ -1,5 +1,17 @@
 import Phaser from 'phaser';
 import './style.css';
+import {
+  ACTIONS,
+  assignKey,
+  createDefaultSettings,
+  formatKey,
+  isMovementKeyDown,
+  loadSettings,
+  normalizeKey,
+  reassignConflictingKey,
+  saveSettings,
+  selectLayout,
+} from './settings.js';
 
 const TILE = 48;
 const COLS = 20;
@@ -7,6 +19,9 @@ const ROWS = 13;
 const WIDTH = TILE * COLS;
 const HEIGHT = TILE * ROWS;
 const SAVE_KEY = 'echo-shift-save-v1';
+const heldKeys = new Set();
+let activeScene = null;
+let pendingBinding = null;
 const LEVELS = [
   { name: 'FIRST IMPRESSION', start: [3, 6], plate: [9, 6], gateY: 6, exit: [16, 6], hint: 'Your echo remembers where you have been.' },
   { name: 'CROSSING PATHS', start: [3, 9], plate: [9, 4], gateY: 4, exit: [16, 9], hint: 'Record a route to the plate, then replay it.' },
@@ -16,6 +31,151 @@ const LEVELS = [
 ];
 
 const mobile = { up: false, down: false, left: false, right: false, record: false, replay: false };
+
+const settingsPanel = document.querySelector('#settings-panel');
+const bindingList = document.querySelector('#binding-list');
+const bindingButtons = new Map();
+for (const action of ACTIONS) {
+  const row = document.createElement('div');
+  row.className = 'binding-row';
+  const label = document.createElement('span');
+  label.textContent = action.label;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'bind-key';
+  button.dataset.action = action.id;
+  button.addEventListener('click', () => activeScene?.beginBinding(action.id));
+  row.append(label, button);
+  bindingList.append(row);
+  bindingButtons.set(action.id, button);
+}
+
+function syncSettingsPanel(scene) {
+  for (const option of settingsPanel.querySelectorAll('[data-layout]')) {
+    const active = option.dataset.layout === scene.settings.layout;
+    option.classList.toggle('active', active);
+    option.setAttribute('aria-pressed', String(active));
+  }
+  for (const { id } of ACTIONS) {
+    const button = bindingButtons.get(id);
+    const listening = scene.captureAction === id;
+    button.textContent = listening ? 'PRESS KEY…' : formatKey(scene.settings.bindings[id]);
+    button.classList.toggle('listening', listening);
+    button.setAttribute('aria-label', `${ACTIONS.find((action) => action.id === id).label}: ${listening ? 'press a key' : formatKey(scene.settings.bindings[id])}`);
+  }
+  document.querySelector('#sound-enabled').checked = scene.settings.soundEnabled;
+  const volume = document.querySelector('#sound-volume');
+  volume.value = String(scene.settings.volume);
+  document.querySelector('#sound-volume-value').value = `${Math.round(scene.settings.volume * 100)}%`;
+  document.querySelector('#settings-back').textContent = scene.settingsReturnMode === 'paused' ? 'BACK TO PAUSE' : 'BACK TO MAIN MENU';
+  document.querySelector('#cancel-binding').hidden = !scene.captureAction;
+}
+
+function setSettingsFeedback(message = '', type = '') {
+  const feedback = document.querySelector('#settings-feedback');
+  feedback.textContent = message;
+  feedback.className = `settings-feedback${type ? ` ${type}` : ''}`;
+}
+
+function saveSceneSettings(scene, message = '') {
+  saveSettings(scene.settings);
+  syncSettingsPanel(scene);
+  if (message) setSettingsFeedback(message, 'success');
+}
+
+document.querySelectorAll('[data-layout]').forEach((button) => {
+  button.addEventListener('click', () => {
+    if (!activeScene) return;
+    pendingBinding = null;
+    document.querySelector('#binding-confirm').hidden = true;
+    activeScene.cancelBinding();
+    const nextSettings = selectLayout(activeScene.settings, button.dataset.layout);
+    if (new Set(Object.values(nextSettings.bindings)).size !== ACTIONS.length) {
+      setSettingsFeedback('That preset conflicts with one of your action keys. Rebind the conflict first.', 'error');
+      return;
+    }
+    activeScene.settings = nextSettings;
+    saveSceneSettings(activeScene, `${button.dataset.layout.toUpperCase()} layout selected.`);
+  });
+});
+
+document.querySelector('#reset-settings').addEventListener('click', () => {
+  if (!activeScene) return;
+  activeScene.cancelBinding();
+  activeScene.settings = createDefaultSettings();
+  pendingBinding = null;
+  document.querySelector('#binding-confirm').hidden = true;
+  saveSceneSettings(activeScene, 'Default QWERTY controls restored.');
+});
+
+document.querySelector('#settings-back').addEventListener('click', () => activeScene?.closeSettings());
+document.querySelector('#cancel-binding').addEventListener('click', () => activeScene?.cancelBinding());
+document.querySelector('#cancel-rebind').addEventListener('click', () => {
+  pendingBinding = null;
+  document.querySelector('#binding-confirm').hidden = true;
+  setSettingsFeedback('Key change cancelled.');
+});
+document.querySelector('#confirm-rebind').addEventListener('click', () => {
+  if (!activeScene || !pendingBinding) return;
+  const { action, key, conflict } = pendingBinding;
+  activeScene.settings = reassignConflictingKey(activeScene.settings, action, key, conflict);
+  pendingBinding = null;
+  document.querySelector('#binding-confirm').hidden = true;
+  saveSceneSettings(activeScene, 'Keys swapped and saved.');
+});
+document.querySelector('#sound-enabled').addEventListener('change', (event) => {
+  if (!activeScene) return;
+  activeScene.settings.soundEnabled = event.target.checked;
+  saveSceneSettings(activeScene, `Sound effects ${event.target.checked ? 'on' : 'off'}.`);
+  if (event.target.checked) playUiTone(600, 0.07);
+});
+document.querySelector('#sound-volume').addEventListener('input', (event) => {
+  if (!activeScene) return;
+  activeScene.settings.volume = Number(event.target.value);
+  saveSettings(activeScene.settings);
+  document.querySelector('#sound-volume-value').value = `${Math.round(activeScene.settings.volume * 100)}%`;
+});
+
+function isEditableTarget(target) {
+  return target instanceof Element && Boolean(target.closest('input, textarea, select, [contenteditable="true"]'));
+}
+
+window.addEventListener('keydown', (event) => {
+  if (!activeScene || isEditableTarget(event.target)) return;
+  const key = normalizeKey(event.key);
+  if (activeScene.mode === 'settings' && activeScene.captureAction) {
+    event.preventDefault();
+    activeScene.captureBindingKey(key);
+    return;
+  }
+  if (activeScene.mode === 'game' && (key.startsWith('Arrow') || key === 'Space')) event.preventDefault();
+  heldKeys.add(key);
+}, true);
+
+window.addEventListener('keyup', (event) => {
+  heldKeys.delete(normalizeKey(event.key));
+}, true);
+
+window.addEventListener('blur', () => heldKeys.clear());
+
+function playUiTone(frequency, duration) {
+  if (!activeScene?.settings.soundEnabled || activeScene.settings.volume <= 0) return;
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContextClass) return;
+  const context = playUiTone.context || (playUiTone.context = new AudioContextClass());
+  const oscillator = context.createOscillator();
+  const gain = context.createGain();
+  const now = context.currentTime;
+  oscillator.type = 'sine';
+  oscillator.frequency.setValueAtTime(frequency, now);
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, activeScene.settings.volume * 0.035), now + 0.012);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+  oscillator.connect(gain);
+  gain.connect(context.destination);
+  oscillator.start(now);
+  oscillator.stop(now + duration);
+}
 
 document.querySelectorAll('[data-control]').forEach((button) => {
   const control = button.dataset.control;
@@ -62,15 +222,9 @@ class EchoScene extends Phaser.Scene {
   }
 
   create(data = {}) {
-    this.keys = this.input.keyboard.addKeys({
-      up: 'UP', down: 'DOWN', left: 'LEFT', right: 'RIGHT',
-      w: 'W', a: 'A', s: 'S', d: 'D',
-      record: 'R', replay: 'E', escape: 'ESC', restart: 'BACKSPACE',
-    });
-    this.recordWasDown = false;
-    this.replayWasDown = false;
-    this.escapeWasDown = false;
-    this.restartWasDown = false;
+    activeScene = this;
+    this.settings = loadSettings();
+    this.actionWasDown = Object.fromEntries(ACTIONS.map(({ id }) => [id, false]));
     this.mode = 'menu';
     this.progress = readProgress();
 
@@ -95,15 +249,23 @@ class EchoScene extends Phaser.Scene {
     const text = this.addText(x, y, label, 14, '#a4f5e4', { fontStyle: 'bold' });
     plate.on('pointerover', () => plate.setFillStyle(0x1c3548, 1));
     plate.on('pointerout', () => plate.setFillStyle(0x142334, 0.96));
-    plate.on('pointerdown', action);
+    const activate = () => {
+      playUiTone(520, 0.075);
+      action();
+    };
+    plate.on('pointerdown', activate);
     text.setInteractive();
-    text.on('pointerdown', action);
+    text.on('pointerdown', activate);
+    plate.echoText = text;
     return plate;
   }
 
   showMenu() {
     this.mode = 'menu';
+    this.settingsReturnMode = 'menu';
+    settingsPanel.hidden = true;
     document.querySelector('.mobile-controls').classList.remove('visible');
+    heldKeys.clear();
     clearScene(this);
     this.cameras.main.setBackgroundColor('#0a101d');
     this.add.rectangle(WIDTH / 2, HEIGHT / 2, WIDTH, HEIGHT, 0x0a101d);
@@ -117,12 +279,23 @@ class EchoScene extends Phaser.Scene {
     this.addText(WIDTH / 2, 274, 'LET YOUR ECHO HOLD THE SWITCH WHILE YOU ESCAPE.', 12, '#8999ad');
     this.makeButton(WIDTH / 2, 350, '▶   CONTINUE', () => this.startLevel(this.progress.unlocked));
     this.makeButton(WIDTH / 2, 414, 'CHOOSE A LEVEL', () => this.showLevelSelect(), 220);
-    this.addText(WIDTH / 2, 504, `${this.progress.completed.length} / ${LEVELS.length} LEVELS CLEARED`, 11, '#75859b');
-    this.addText(WIDTH / 2, 568, 'MOVE  WASD / ARROWS     RECORD  HOLD R     REPLAY  E', 10, '#607187');
+    this.makeButton(WIDTH / 2, 478, 'SETTINGS', () => this.openSettings(), 220);
+    this.addText(WIDTH / 2, 535, `${this.progress.completed.length} / ${LEVELS.length} LEVELS CLEARED`, 11, '#75859b');
+    const movementKeys = this.settings.layout === 'custom'
+      ? 'CUSTOM KEYS'
+      : this.settings.layout === 'azerty' ? 'ZQSD' : 'WASD';
+    this.addText(
+      WIDTH / 2,
+      586,
+      `MOVE  ${movementKeys} / ARROWS     RECORD  ${formatKey(this.settings.bindings.record)}     REPLAY  ${formatKey(this.settings.bindings.replay)}`,
+      9,
+      '#607187',
+    );
   }
 
   showLevelSelect() {
     this.mode = 'menu';
+    settingsPanel.hidden = true;
     document.querySelector('.mobile-controls').classList.remove('visible');
     clearScene(this);
     this.add.rectangle(WIDTH / 2, HEIGHT / 2, WIDTH, HEIGHT, 0x0a101d);
@@ -137,10 +310,120 @@ class EchoScene extends Phaser.Scene {
     this.makeButton(WIDTH / 2, 548, '←   BACK TO TITLE', () => this.showMenu(), 240);
   }
 
+  openSettings() {
+    if (this.mode !== 'menu' && this.mode !== 'paused') return;
+    this.settingsReturnMode = this.mode;
+    this.mode = 'settings';
+    document.querySelector('.mobile-controls').classList.remove('visible');
+    pendingBinding = null;
+    document.querySelector('#binding-confirm').hidden = true;
+    this.cancelBinding();
+    settingsPanel.hidden = false;
+    setSettingsFeedback('');
+    syncSettingsPanel(this);
+    bindingButtons.get('up').focus();
+  }
+
+  closeSettings() {
+    if (this.mode !== 'settings') return;
+    this.cancelBinding();
+    pendingBinding = null;
+    document.querySelector('#binding-confirm').hidden = true;
+    settingsPanel.hidden = true;
+    this.mode = this.settingsReturnMode;
+    if (this.mode === 'paused') document.querySelector('.mobile-controls').classList.remove('visible');
+  }
+
+  beginBinding(action) {
+    if (this.mode !== 'settings' || !ACTIONS.some((entry) => entry.id === action)) return;
+    pendingBinding = null;
+    document.querySelector('#binding-confirm').hidden = true;
+    this.captureAction = action;
+    setSettingsFeedback(`Press a key for ${ACTIONS.find((entry) => entry.id === action).label}, or cancel.`);
+    syncSettingsPanel(this);
+  }
+
+  cancelBinding() {
+    this.captureAction = null;
+    syncSettingsPanel(this);
+  }
+
+  captureBindingKey(key) {
+    if (!this.captureAction || !key || key === 'Dead' || key === 'Unidentified') {
+      setSettingsFeedback('That key cannot be assigned. Try another key.', 'error');
+      return;
+    }
+    if (key.startsWith('Arrow')) {
+      this.cancelBinding();
+      setSettingsFeedback('Arrow keys are reserved as movement alternatives.', 'error');
+      return;
+    }
+    const action = this.captureAction;
+    const result = assignKey(this.settings, action, key);
+    this.captureAction = null;
+    if (result.conflict) {
+      pendingBinding = { action, key, conflict: result.conflict };
+      document.querySelector('#binding-conflict-message').textContent =
+        `${formatKey(key)} is already assigned to ${ACTIONS.find((entry) => entry.id === result.conflict).label}. Swap?`;
+      document.querySelector('#binding-confirm').hidden = false;
+      setSettingsFeedback('Confirm the swap or cancel; bindings will not collide.', 'error');
+      syncSettingsPanel(this);
+      return;
+    }
+    this.settings = result.settings;
+    playUiTone(740, 0.1);
+    saveSceneSettings(this, `${ACTIONS.find((entry) => entry.id === action).label} set to ${formatKey(key)}.`);
+  }
+
+  isActionDown(action) {
+    return heldKeys.has(this.settings.bindings[action]);
+  }
+
+  showPause() {
+    if (this.mode !== 'game') return;
+    if (this.recording) this.stopRecording();
+    document.querySelector('.mobile-controls').classList.remove('visible');
+    this.player.body.setVelocity(0, 0);
+    this.mode = 'paused';
+    this.pauseObjects = [];
+    const overlay = this.add.rectangle(WIDTH / 2, HEIGHT / 2, WIDTH, HEIGHT, 0x070c16, 0.82).setDepth(30);
+    this.pauseObjects.push(overlay);
+    const title = this.addText(WIDTH / 2, 174, 'PAUSED', 34, '#eff8ff', {
+      fontFamily: 'Space Grotesk, sans-serif',
+      fontStyle: 'bold',
+    }).setDepth(31);
+    const subtitle = this.addText(WIDTH / 2, 216, 'MEMORY TEMPORARILY SUSPENDED', 10, '#8ef0da').setDepth(31);
+    this.pauseObjects.push(title, subtitle);
+    this.addPauseButton(274, 'RESUME', () => this.resumeGame());
+    this.addPauseButton(336, 'SETTINGS', () => this.openSettings());
+    this.addPauseButton(398, 'RESTART LEVEL', () => this.startLevel(this.levelIndex));
+    this.addPauseButton(460, 'MAIN MENU', () => this.showMenu());
+  }
+
+  addPauseButton(y, label, action) {
+    const button = this.makeButton(WIDTH / 2, y, label, action, 250);
+    button.setDepth(32);
+    button.echoText.setDepth(33);
+    this.pauseObjects.push(button, button.echoText);
+  }
+
+  resumeGame() {
+    if (this.mode !== 'paused') return;
+    this.pauseObjects?.forEach((object) => object.destroy());
+    this.pauseObjects = [];
+    this.mode = 'game';
+    this.actionWasDown.pause = this.isActionDown('pause');
+    document.querySelector('.mobile-controls').classList.add('visible');
+  }
+
   startLevel(levelIndex) {
     const level = LEVELS[levelIndex];
     if (!level) return this.showMenu();
+    settingsPanel.hidden = true;
     document.querySelector('.mobile-controls').classList.add('visible');
+    heldKeys.clear();
+    this.actionWasDown = Object.fromEntries(ACTIONS.map(({ id }) => [id, heldKeys.has(this.settings.bindings[id])]));
+    Object.keys(mobile).forEach((control) => { mobile[control] = false; });
     clearScene(this);
     this.mode = 'game';
     this.levelIndex = levelIndex;
@@ -195,7 +478,7 @@ class EchoScene extends Phaser.Scene {
     this.hud = this.addText(WIDTH / 2, 20, '', 11, '#d2deed', { backgroundColor: '#0b1321', padding: { x: 12, y: 7 } }).setDepth(20);
     this.status = this.addText(WIDTH / 2, HEIGHT - 23, '', 10, '#90a5bb', { backgroundColor: '#0b1321', padding: { x: 9, y: 5 } }).setDepth(20);
     this.addText(22, 21, `${String(levelIndex + 1).padStart(2, '0')} / 05`, 11, '#91f3df', { originX: 0 }).setDepth(20);
-    this.addText(WIDTH - 22, 21, 'ESC  MENU', 10, '#8b9bb1', { originX: 1 }).setDepth(20);
+    this.addText(WIDTH - 22, 21, `${formatKey(this.settings.bindings.pause)}  PAUSE`, 10, '#8b9bb1', { originX: 1 }).setDepth(20);
     this.setStatus(level.hint);
     this.updateHud();
   }
@@ -227,6 +510,7 @@ class EchoScene extends Phaser.Scene {
     this.recordElapsed = 0;
     this.recordSampleElapsed = 0;
     this.recording = true;
+    playUiTone(660, 0.12);
     this.setStatus('RECORDING… move to the switch (5 seconds max)');
   }
 
@@ -255,35 +539,52 @@ class EchoScene extends Phaser.Scene {
     }
     this.echoPlaying = true;
     this.echoElapsed = 0;
+    playUiTone(880, 0.16);
     this.setStatus('ECHO PLAYING · your past is moving');
   }
 
   update(_time, delta) {
-    if (this.mode !== 'game') return;
+    const pauseDown = this.isActionDown('pause');
+    if (this.mode === 'paused') {
+      if (pauseDown && !this.actionWasDown.pause) this.resumeGame();
+      this.actionWasDown.pause = pauseDown;
+      return;
+    }
+    if (this.mode !== 'game') {
+      this.actionWasDown.pause = pauseDown;
+      return;
+    }
 
-    const escapeDown = this.keys.escape.isDown;
-    if (escapeDown && !this.escapeWasDown) return this.scene.restart();
-    this.escapeWasDown = escapeDown;
+    if (pauseDown && !this.actionWasDown.pause) {
+      this.showPause();
+      this.actionWasDown.pause = true;
+      return;
+    }
+    this.actionWasDown.pause = pauseDown;
 
-    const restartDown = this.keys.restart.isDown;
-    if (restartDown && !this.restartWasDown) return this.startLevel(this.levelIndex);
-    this.restartWasDown = restartDown;
+    const restartDown = this.isActionDown('restart');
+    if (restartDown && !this.actionWasDown.restart) {
+      this.startLevel(this.levelIndex);
+      this.actionWasDown.restart = true;
+      return;
+    }
+    this.actionWasDown.restart = restartDown;
 
-    const recordDown = this.keys.record.isDown || mobile.record;
-    if (recordDown && !this.recordWasDown) this.startRecording();
-    if (!recordDown && this.recordWasDown) this.stopRecording();
-    this.recordWasDown = recordDown;
+    const recordDown = this.isActionDown('record') || mobile.record;
+    if (recordDown && !this.actionWasDown.record) this.startRecording();
+    if (!recordDown && this.actionWasDown.record) this.stopRecording();
+    this.actionWasDown.record = recordDown;
 
-    const replayDown = this.keys.replay.isDown || mobile.replay;
-    if (replayDown && !this.replayWasDown) this.playEcho();
-    this.replayWasDown = replayDown;
+    const replayDown = this.isActionDown('replay') || mobile.replay;
+    if (replayDown && !this.actionWasDown.replay) this.playEcho();
+    this.actionWasDown.replay = replayDown;
     mobile.replay = false;
 
     const body = this.player.body;
-    const left = this.keys.left.isDown || this.keys.a.isDown || mobile.left;
-    const right = this.keys.right.isDown || this.keys.d.isDown || mobile.right;
-    const up = this.keys.up.isDown || this.keys.w.isDown || mobile.up;
-    const down = this.keys.down.isDown || this.keys.s.isDown || mobile.down;
+    const left = isMovementKeyDown(heldKeys, this.settings, 'left', ['ArrowLeft']) || mobile.left;
+    const right = isMovementKeyDown(heldKeys, this.settings, 'right', ['ArrowRight']) || mobile.right;
+    const up = isMovementKeyDown(heldKeys, this.settings, 'up', ['ArrowUp']) || mobile.up;
+    const down = isMovementKeyDown(heldKeys, this.settings, 'down', ['ArrowDown']) || mobile.down;
     const dx = Number(right) - Number(left);
     const dy = Number(down) - Number(up);
     const vector = new Phaser.Math.Vector2(dx, dy).normalize().scale(190);
@@ -349,6 +650,7 @@ class EchoScene extends Phaser.Scene {
   completeLevel() {
     if (this.mode !== 'game') return;
     this.mode = 'complete';
+    playUiTone(1040, 0.3);
     document.querySelector('.mobile-controls').classList.remove('visible');
     this.player.body.setVelocity(0, 0);
     this.progress.completed = [...new Set([...this.progress.completed, this.levelIndex])];
@@ -359,12 +661,19 @@ class EchoScene extends Phaser.Scene {
     this.addText(WIDTH / 2, 246, 'MEMORY RESTORED', 32, '#dffcf5', { fontFamily: 'Space Grotesk, sans-serif', fontStyle: 'bold' }).setDepth(31);
     this.addText(WIDTH / 2, 292, `${this.level.name}  ·  COMPLETE`, 12, '#8ef0da').setDepth(31);
     if (this.levelIndex < LEVELS.length - 1) {
-      this.makeButton(WIDTH / 2, 365, 'NEXT LEVEL   →', () => this.startLevel(this.levelIndex + 1)).setDepth(32);
+      this.addCompleteButton(365, 'NEXT LEVEL   →', () => this.startLevel(this.levelIndex + 1));
     } else {
-      this.makeButton(WIDTH / 2, 365, 'ALL MEMORIES RESTORED', () => this.showMenu()).setDepth(32);
+      this.addCompleteButton(365, 'ALL MEMORIES RESTORED', () => this.showMenu());
     }
-    this.makeButton(WIDTH / 2, 425, 'LEVEL SELECT', () => this.showLevelSelect(), 220).setDepth(32);
-    this.makeButton(WIDTH / 2, 485, 'TITLE SCREEN', () => this.showMenu(), 220).setDepth(32);
+    this.addCompleteButton(425, 'LEVEL SELECT', () => this.showLevelSelect(), 220);
+    this.addCompleteButton(485, 'TITLE SCREEN', () => this.showMenu(), 220);
+  }
+
+  addCompleteButton(y, label, action, width = 270) {
+    const button = this.makeButton(WIDTH / 2, y, label, action, width);
+    button.setDepth(32);
+    button.echoText.setDepth(33);
+    return button;
   }
 }
 

@@ -14,7 +14,7 @@ npm install
 npm run dev
 ```
 
-Open the local URL printed by Vite. Controls: WASD or arrow keys to move, hold **R** to record (up to five seconds), **E** to replay, **Backspace** to restart a level, and **Escape** for the title screen. Touchscreens have an on-screen D-pad and record/replay buttons.
+Open the local URL printed by Vite. Open **Settings** from the title or pause menu to choose QWERTY (WASD), AZERTY (ZQSD), or custom movement keys and rebind all actions. Arrow keys always remain available for movement. Settings save separately from level progress. Touchscreens have an on-screen D-pad and record/replay buttons.
 
 ## Production build
 
@@ -23,7 +23,7 @@ npm run build
 npm run preview
 ```
 
-The static production site is written to `dist/`. Deploy the contents of that directory to any static host (for example GitHub Pages, Netlify, or Cloudflare Pages). The relative Vite base path supports hosting from a project subdirectory.
+The static production site is written to `dist/`. Deploy the contents of that directory to any static host. Vite uses the `/echo-shift/` base path for this repository's GitHub Pages project site.
 
 ## GitHub Pages
 

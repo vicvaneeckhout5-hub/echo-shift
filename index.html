@@ -19,6 +19,58 @@
       </header>
       <section class="game-frame" aria-label="Echo Shift game">
         <div id="game-container"></div>
+        <div class="settings-backdrop" id="settings-panel" hidden>
+          <section class="settings-card" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+            <header class="settings-header">
+              <div>
+                <p class="settings-kicker">SYSTEM CONFIGURATION</p>
+                <h1 id="settings-title">SETTINGS</h1>
+              </div>
+              <span class="settings-emblem" aria-hidden="true">⌘</span>
+            </header>
+            <div class="settings-section">
+              <h2>KEYBOARD LAYOUT</h2>
+              <div class="layout-options" role="group" aria-label="Keyboard layout">
+                <button type="button" class="layout-option" data-layout="qwerty">QWERTY <small>WASD</small></button>
+                <button type="button" class="layout-option" data-layout="azerty">AZERTY <small>ZQSD</small></button>
+                <button type="button" class="layout-option" data-layout="custom">CUSTOM <small>YOUR KEYS</small></button>
+              </div>
+            </div>
+            <div class="settings-section binding-section">
+              <div class="section-heading">
+                <h2>CUSTOM KEY BINDINGS</h2>
+                <span>ARROWS ALWAYS MOVE</span>
+              </div>
+              <div id="binding-list" class="binding-list"></div>
+            </div>
+            <div class="settings-section sound-section">
+              <h2>SOUND SETTINGS</h2>
+              <label class="sound-toggle">
+                <span>Sound effects</span>
+                <input id="sound-enabled" type="checkbox" />
+                <span class="toggle-track" aria-hidden="true"></span>
+              </label>
+              <label class="volume-control" for="sound-volume">
+                <span>Volume</span>
+                <input id="sound-volume" type="range" min="0" max="1" step="0.05" />
+                <output id="sound-volume-value" for="sound-volume">50%</output>
+              </label>
+            </div>
+            <p class="settings-feedback" id="settings-feedback" aria-live="polite"></p>
+            <div class="binding-confirm" id="binding-confirm" hidden>
+              <span id="binding-conflict-message"></span>
+              <button type="button" class="small-action confirm-action" id="confirm-rebind">SWAP KEYS</button>
+              <button type="button" class="small-action" id="cancel-rebind">CANCEL</button>
+            </div>
+            <footer class="settings-footer">
+              <button type="button" class="settings-button reset-button" id="reset-settings">RESET TO DEFAULTS</button>
+              <div class="settings-footer-actions">
+                <button type="button" class="settings-button cancel-bind-button" id="cancel-binding" hidden>CANCEL BIND</button>
+                <button type="button" class="settings-button back-button" id="settings-back">BACK TO MAIN MENU</button>
+              </div>
+            </footer>
+          </section>
+        </div>
         <div class="mobile-controls" aria-label="Touch controls">
           <div class="dpad">
             <button type="button" data-control="up" aria-label="Move up">▲</button>
@@ -32,7 +84,7 @@
           </div>
         </div>
       </section>
-      <footer>WASD / ARROWS MOVE <i>·</i> HOLD R RECORD <i>·</i> E REPLAY <i>·</i> ESC MENU</footer>
+      <footer>WASD / ZQSD / ARROWS MOVE <i>·</i> KEY BINDINGS IN SETTINGS <i>·</i> HOLD TO RECORD</footer>
     </main>
     <script type="module" src="/src/main.js"></script>
   </body>
