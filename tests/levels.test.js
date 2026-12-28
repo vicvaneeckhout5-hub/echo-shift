@@ -4,24 +4,48 @@ import { LEVELS, WORLDS } from '../src/levels.js';
 
 const key = ([x, y]) => `${x},${y}`;
 
-function reachable(map, start) {
-  const rows = map.length;
-  const cols = map[0].length;
-  const seen = new Set([key(start)]);
-  const queue = [start];
+function distances(level, openDoors = new Set(), revealHiddenPaths = false) {
+  const rows = level.map.length;
+  const cols = level.map[0].length;
+  const blockedDoors = new Set(level.doors
+    .filter((_, index) => !openDoors.has(index))
+    .map(({ at }) => key(at)));
+  const hidden = revealHiddenPaths ? new Set() : new Set(level.hiddenPaths.map(({ at }) => key(at)));
+  const portals = new Map(level.portals.map((portal) => [key(portal.at), key(
+    level.portals.find((candidate) => candidate.id === portal.link).at,
+  )]));
+  const canEnter = ([x, y]) =>
+    x >= 0 && y >= 0 && x < cols && y < rows
+    && level.map[y][x] === '.'
+    && !blockedDoors.has(key([x, y]))
+    && !hidden.has(key([x, y]));
+  const seen = new Map([[key(level.start), 0]]);
+  const queue = [level.start];
   for (let cursor = 0; cursor < queue.length; cursor += 1) {
     const [x, y] = queue[cursor];
+    const distance = seen.get(key([x, y]));
+    const portalDestination = portals.get(key([x, y]));
+    if (portalDestination && !seen.has(portalDestination)) {
+      const [portalX, portalY] = portalDestination.split(',').map(Number);
+      if (canEnter([portalX, portalY])) {
+        seen.set(portalDestination, distance + 1);
+        queue.push([portalX, portalY]);
+      }
+    }
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const next = [x + dx, y + dy];
-      if (next[0] < 0 || next[1] < 0 || next[0] >= cols || next[1] >= rows) continue;
       const nextKey = key(next);
-      if (map[next[1]][next[0]] === '.' && !seen.has(nextKey)) {
-        seen.add(nextKey);
+      if (canEnter(next) && !seen.has(nextKey)) {
+        seen.set(nextKey, distance + 1);
         queue.push(next);
       }
     }
   }
   return seen;
+}
+
+function reachable(level, openDoors = new Set(), revealHiddenPaths = false) {
+  return new Set(distances(level, openDoors, revealHiddenPaths).keys());
 }
 
 test('contains five worlds and exactly six levels in each world', () => {
@@ -128,11 +152,73 @@ test('switch dependencies are valid and every objective is reachable with doors 
       assert.ok(laser.periodMs > 0 && laser.activeMs > 0 && laser.activeMs <= laser.periodMs, `${level.id} has invalid laser timing`);
     }
 
-    const tiles = reachable(level.map, level.start);
+    const tiles = reachable(level, new Set(level.doors.map((_, index) => index)));
     assert.ok(tiles.has(key(level.exit)), `${level.id} exit is unreachable with doors open`);
     for (const sw of level.switches) {
       assert.ok(tiles.has(key(sw.at)), `${level.id} switch ${sw.id} is unreachable`);
     }
+  }
+});
+
+test('every gate is an unavoidable separator and requires reachable echo switches', () => {
+  for (const level of LEVELS) {
+    assert.ok(level.doors.length, `${level.id} needs a mandatory gate`);
+    const gateOrder = level.doors
+      .map((door, index) => ({ door, index }))
+      .sort((a, b) => a.door.at[0] - b.door.at[0] || a.door.at[1] - b.door.at[1]);
+    const allOpen = new Set(level.doors.map((_, index) => index));
+    const horizontal = level.map[0].length > level.map.length;
+
+    assert.equal(
+      reachable(level, new Set(), true).has(key(level.exit)),
+      false,
+      `${level.id} has an exit route with all gates closed, even with secrets and portals available`,
+    );
+
+    for (const { index, door } of gateOrder) {
+      assert.ok(door.requires.length, `${level.id} gate ${index + 1} has no puzzle requirement`);
+      const axisPosition = horizontal ? door.at[0] : door.at[1];
+      const gatePosition = key(door.at);
+      for (let offset = 0; offset < (horizontal ? level.map.length : level.map[0].length); offset += 1) {
+        const wallCell = horizontal ? [axisPosition, offset] : [offset, axisPosition];
+        assert.equal(
+          level.map[wallCell[1]][wallCell[0]],
+          key(wallCell) === gatePosition ? '.' : '#',
+          `${level.id} gate ${index + 1} needs a visible wall with one gate opening`,
+        );
+      }
+
+      const allOtherGatesOpen = new Set([...allOpen].filter((candidate) => candidate !== index));
+      assert.equal(
+        reachable(level, allOtherGatesOpen, true).has(key(level.exit)),
+        false,
+        `${level.id} can bypass mandatory gate ${index + 1}`,
+      );
+      if (!door.requires.every((id) => level.sequence?.includes(id))) {
+        assert.ok(
+          new Set(door.requires).size <= (level.maxEchoes || 1),
+          `${level.id} gate ${index + 1} needs more simultaneous echoes than the level allows`,
+        );
+      }
+      for (const id of door.requires) {
+        const switchObject = level.switches.find((item) => item.id === id);
+        assert.equal(switchObject.mode, 'echo', `${level.id} gate ${index + 1} is not echo-activated`);
+        const earlierGatesOpen = new Set(gateOrder
+          .slice(0, gateOrder.findIndex((entry) => entry.index === index))
+          .map((entry) => entry.index));
+        assert.ok(
+          reachable(level, earlierGatesOpen).has(key(switchObject.at)),
+          `${level.id} gate ${index + 1} requires an inaccessible switch ${id}`,
+        );
+        const steps = distances(level, earlierGatesOpen).get(key(switchObject.at));
+        assert.ok(
+          steps <= 19,
+          `${level.id} switch ${id} is ${steps} steps away; echo recording is limited to five seconds`,
+        );
+      }
+    }
+
+    assert.ok(reachable(level, allOpen).has(key(level.exit)), `${level.id} exit stays blocked after solving gates`);
   }
 });
 

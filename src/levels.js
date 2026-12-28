@@ -6,6 +6,119 @@ export const WORLDS = [
   { id: 4, name: 'THE FINAL SINGULARITY', theme: 'Gold and cosmic violet · combined mechanics' },
 ];
 
+function sealMandatoryGates(level) {
+  const map = level.map.map((row) => row.split(''));
+  const width = map[0].length;
+  const height = map.length;
+  const horizontal = width > height;
+  const axis = ([x, y]) => (horizontal ? x : y);
+  const cuts = level.doors.map(({ at }) => axis(at)).sort((a, b) => a - b);
+  if (new Set(cuts).size !== cuts.length) {
+    throw new Error(`${level.id} has multiple gates on one wall line`);
+  }
+
+  for (const door of level.doors) {
+    if (horizontal) {
+      for (let y = 0; y < height; y += 1) map[y][door.at[0]] = '#';
+      map[door.at[1]][door.at[0] - 1] = '.';
+      map[door.at[1]][door.at[0] + 1] = '.';
+    } else {
+      map[door.at[1]] = Array(width).fill('#');
+      map[door.at[1] - 1][door.at[0]] = '.';
+      map[door.at[1] + 1][door.at[0]] = '.';
+    }
+  }
+  for (const door of level.doors) map[door.at[1]][door.at[0]] = '.';
+
+  const direction = Math.sign(axis(level.exit) - axis(level.start));
+  const regionAtAxis = (coordinate) => cuts.filter((cut) => direction * (coordinate - cut) > 0).length;
+  const regionAt = (at) => regionAtAxis(axis(at));
+  const used = new Set([
+    level.start,
+    level.exit,
+    ...level.doors.map(({ at }) => at),
+  ].map(([x, y]) => `${x},${y}`));
+
+  function claim(at, region) {
+    const [x, y] = at;
+    const position = `${x},${y}`;
+    if (map[y]?.[x] === '.' && regionAt(at) === region && !used.has(position)) {
+      used.add(position);
+      return [...at];
+    }
+
+    const candidates = [];
+    for (let cy = 0; cy < height; cy += 1) {
+      for (let cx = 0; cx < width; cx += 1) {
+        const key = `${cx},${cy}`;
+        if (map[cy][cx] !== '.' || used.has(key) || regionAt([cx, cy]) !== region) continue;
+        candidates.push([cx, cy]);
+      }
+    }
+    candidates.sort((a, b) =>
+      Math.abs(a[0] - x) + Math.abs(a[1] - y) - (Math.abs(b[0] - x) + Math.abs(b[1] - y)));
+    if (!candidates.length) throw new Error(`${level.id} cannot relocate an object into gate region ${region}`);
+    used.add(`${candidates[0][0]},${candidates[0][1]}`);
+    return candidates[0];
+  }
+
+  const requiredBy = new Map();
+  for (const [doorIndex, door] of level.doors.entries()) {
+    for (const id of door.requires) {
+      requiredBy.set(id, Math.min(requiredBy.get(id) ?? doorIndex, doorIndex));
+    }
+  }
+
+  const switches = level.switches.map((item) => {
+    const maxRegion = requiredBy.get(item.id);
+    const region = Math.min(regionAt(item.at), maxRegion ?? Number.POSITIVE_INFINITY);
+    return {
+      ...item,
+      at: claim(item.at, region),
+      mode: requiredBy.has(item.id) ? 'echo' : item.mode,
+    };
+  });
+
+  const portals = [];
+  const visitedPortals = new Set();
+  for (const portal of level.portals) {
+    if (visitedPortals.has(portal.id)) continue;
+    const linked = level.portals.find((candidate) => candidate.id === portal.link);
+    if (!linked) throw new Error(`${level.id} portal ${portal.id} has no destination`);
+    const region = Math.min(regionAt(portal.at), regionAt(linked.at));
+    portals.push({ ...portal, at: claim(portal.at, region) });
+    portals.push({ ...linked, at: claim(linked.at, region) });
+    visitedPortals.add(portal.id);
+    visitedPortals.add(linked.id);
+  }
+
+  const doors = level.doors.map((door) => ({ ...door, at: [...door.at] }));
+  const movingWalls = level.movingWalls.map((item) => {
+    const region = regionAt(item.path[0]);
+    return { ...item, path: item.path.map((at) => claim(at, region)) };
+  });
+  const lasers = level.lasers.map((item) => ({ ...item, at: claim(item.at, regionAt(item.at)) }));
+  const crystals = level.crystals.map((at) => claim(at, regionAt(at)));
+  const hiddenPaths = level.hiddenPaths.map((item) => ({
+    ...item,
+    at: claim(item.at, regionAt(item.at)),
+  }));
+
+  return {
+    ...level,
+    map: map.map((row) => row.join('')),
+    start: [...level.start],
+    exit: [...level.exit],
+    switches,
+    doors,
+    portals,
+    movingWalls,
+    lasers,
+    crystals,
+    hiddenPaths,
+  };
+}
+
 function reshapeLevel(level, index) {
   const map = level.map.map((row) => row.split(''));
   const occupied = new Set([
@@ -51,27 +164,30 @@ function reshapeLevel(level, index) {
     hiddenPaths: level.hiddenPaths.map((item) => ({ ...item, at: [...item.at] })),
   };
 
-  if (index % 3 !== 1) return shaped;
-  const transpose = ([x, y]) => [y, x];
-  return {
-    ...shaped,
-    map: Array.from({ length: shaped.map[0].length }, (_, x) =>
-      shaped.map.map((row) => row[x]).join('')),
-    start: transpose(shaped.start),
-    exit: transpose(shaped.exit),
-    switches: shaped.switches.map((item) => ({ ...item, at: transpose(item.at) })),
-    doors: shaped.doors.map((item) => ({ ...item, at: transpose(item.at) })),
-    portals: shaped.portals.map((item) => ({ ...item, at: transpose(item.at) })),
-    movingWalls: shaped.movingWalls.map((item) => ({ ...item, path: item.path.map(transpose) })),
-    lasers: shaped.lasers.map((item) => ({ ...item, at: transpose(item.at) })),
-    crystals: shaped.crystals.map(transpose),
-    hiddenPaths: shaped.hiddenPaths.map((item) => ({ ...item, at: transpose(item.at) })),
-  };
+  let oriented = shaped;
+  if (index % 3 === 1) {
+    const transpose = ([x, y]) => [y, x];
+    oriented = {
+      ...shaped,
+      map: Array.from({ length: shaped.map[0].length }, (_, x) =>
+        shaped.map.map((row) => row[x]).join('')),
+      start: transpose(shaped.start),
+      exit: transpose(shaped.exit),
+      switches: shaped.switches.map((item) => ({ ...item, at: transpose(item.at) })),
+      doors: shaped.doors.map((item) => ({ ...item, at: transpose(item.at) })),
+      portals: shaped.portals.map((item) => ({ ...item, at: transpose(item.at) })),
+      movingWalls: shaped.movingWalls.map((item) => ({ ...item, path: item.path.map(transpose) })),
+      lasers: shaped.lasers.map((item) => ({ ...item, at: transpose(item.at) })),
+      crystals: shaped.crystals.map(transpose),
+      hiddenPaths: shaped.hiddenPaths.map((item) => ({ ...item, at: transpose(item.at) })),
+    };
+  }
+  return sealMandatoryGates(oriented);
 }
 
 const LEVEL_DATA = [
   {
-    id: 'neon-01', number: 1, world: 0, name: 'Cold Start', hint: 'Step on the plate, then cross the lit gate.',
+    id: 'neon-01', number: 1, world: 0, name: 'Cold Start', hint: 'Record an echo on the plate, then cross the lit gate.',
     map: ['###############', '#...#...#.....#', '#...#...#.....#', '#.............#', '#.............#', '#...#...#...#.#', '#...#...#...#.#', '#.....#.......#', '###############'],
     start: [1, 4], exit: [13, 4],
     switches: [{ id: 'plate-a', at: [4, 4], mode: 'pressure' }],
@@ -106,7 +222,7 @@ const LEVEL_DATA = [
     crystals: [[2, 1], [12, 1], [2, 6], [11, 6]], hiddenPaths: [],
   },
   {
-    id: 'neon-05', number: 5, world: 0, name: 'Latchkey', hint: 'The latch remembers your visit after you leave.',
+    id: 'neon-05', number: 5, world: 0, name: 'Latchkey', hint: 'Record an echo on the latch; it stays active after playback.',
     map: ['###############', '#...#.........#', '#...#.###.###.#', '#.............#', '#.............#', '#.###.#...###.#', '#.....#.......#', '#.....#####...#', '###############'],
     start: [1, 4], exit: [13, 4],
     switches: [{ id: 'latch-e', at: [4, 4], mode: 'latch' }],
@@ -115,7 +231,7 @@ const LEVEL_DATA = [
     crystals: [[2, 1], [12, 1], [12, 7]], hiddenPaths: [],
   },
   {
-    id: 'neon-06', number: 6, world: 0, name: 'Overload Bay', hint: 'Hold the plate, dodge the patrol, and time the gate.',
+    id: 'neon-06', number: 6, world: 0, name: 'Overload Bay', hint: 'Echo-hold the plate, dodge the patrol, and time the gate.',
     map: ['###############', '#.............#', '#.###.#####.#.#', '#.............#', '#.............#', '#.#.#####.###.#', '#.............#', '#.........#...#', '###############'],
     start: [1, 4], exit: [13, 4],
     switches: [{ id: 'plate-f', at: [4, 4], mode: 'pressure' }],
@@ -144,7 +260,7 @@ const LEVEL_DATA = [
     hiddenPaths: [{ at: [9, 2], revealSwitchId: 'room-b' }],
   },
   {
-    id: 'maze-03', number: 3, world: 1, name: 'The Crooked Key', hint: 'Open the latch, then use the portal pair to backtrack.',
+    id: 'maze-03', number: 3, world: 1, name: 'The Crooked Key', hint: 'Echo the latch, then use the portal pair to backtrack.',
     map: ['###############', '#.............#', '#.#####.#####.#', '#.............#', '#.............#', '#.#.#####.##..#', '#.#.........#.#', '#...###.......#', '###############'],
     start: [1, 4], exit: [13, 4],
     switches: [{ id: 'key-c', at: [4, 4], mode: 'latch' }],
@@ -154,7 +270,7 @@ const LEVEL_DATA = [
     hiddenPaths: [{ at: [7, 2], revealSwitchId: 'key-c' }],
   },
   {
-    id: 'maze-04', number: 4, world: 1, name: 'False Wall Gallery', hint: 'One wall is only a wall until its switch is touched.',
+    id: 'maze-04', number: 4, world: 1, name: 'False Wall Gallery', hint: 'Echo the switch to reveal the hidden passage.',
     map: ['###############', '#...#.........#', '#...#.#######.#', '#.............#', '#.............#', '#.#####.###...#', '#.....#.......#', '#.###...#####.#', '###############'],
     start: [1, 4], exit: [13, 4],
     switches: [{ id: 'gallery-d', at: [3, 4], mode: 'pressure' }],
@@ -174,7 +290,7 @@ const LEVEL_DATA = [
     hiddenPaths: [{ at: [7, 2], revealSwitchId: 'chamber-e' }],
   },
   {
-    id: 'maze-06', number: 6, world: 1, name: 'Labyrinth Crown', hint: 'Find the switch in the central room, then take the long exit hall.',
+    id: 'maze-06', number: 6, world: 1, name: 'Labyrinth Crown', hint: 'Record the central-room switch, then take the long exit hall.',
     map: ['###############', '#.............#', '###.###.###.###', '#.............#', '#.............#', '#...###.###...#', '#.............#', '#.#####...###.#', '###############'],
     start: [1, 4], exit: [13, 4],
     switches: [{ id: 'crown-f', at: [7, 4], mode: 'pressure' }],
@@ -316,7 +432,7 @@ const LEVEL_DATA = [
     sequence: ['echo-f3', 'echo-f1', 'echo-f2'], maxEchoes: 3,
   },
   {
-    id: 'singularity-01', number: 1, world: 4, name: 'Gravity Well', hint: 'Use a latch to cross the timed door and moving patrol.',
+    id: 'singularity-01', number: 1, world: 4, name: 'Gravity Well', hint: 'Record an echo on the latch, then cross the timed gate and patrol.',
     map: ['###############', '#.....#.......#', '#.###.#.#####.#', '#.............#', '#.............#', '#.#.#####.###.#', '#.............#', '#...#.........#', '###############'],
     start: [1, 4], exit: [13, 4],
     switches: [{ id: 'well-a', at: [3, 4], mode: 'latch' }],
@@ -360,7 +476,7 @@ const LEVEL_DATA = [
     sequence: ['memory-d2', 'memory-d1', 'memory-d3'], maxEchoes: 3,
   },
   {
-    id: 'singularity-05', number: 5, world: 4, name: 'Collapse Sequence', hint: 'A latch opens the first gate; echoes and timing solve the rest.',
+    id: 'singularity-05', number: 5, world: 4, name: 'Collapse Sequence', hint: 'Echo the first latch; then solve the later gates in sequence.',
     map: ['###############', '#.....#.......#', '#.###.#.###.#.#', '#.............#', '#.............#', '#.#####.#####.#', '#.............#', '#...#.........#', '###############'],
     start: [1, 4], exit: [13, 4],
     switches: [{ id: 'collapse-e1', at: [3, 4], mode: 'latch' }, { id: 'collapse-e2', at: [7, 4], mode: 'echo' }, { id: 'collapse-e3', at: [10, 4], mode: 'echo' }],
@@ -380,7 +496,7 @@ const LEVEL_DATA = [
       { id: 'final-2', at: [7, 4], mode: 'echo' },
       { id: 'final-3', at: [10, 4], mode: 'latch' },
     ],
-    doors: [{ at: [5, 4], requires: ['final-1', 'final-2'] }, { at: [12, 4], requires: ['final-3'], timedMs: 1600 }],
+    doors: [{ at: [5, 4], requires: ['final-1'] }, { at: [12, 4], requires: ['final-2', 'final-3'], timedMs: 1600 }],
     portals: [{ id: 'final-alpha', at: [2, 1], link: 'final-omega' }, { id: 'final-omega', at: [12, 7], link: 'final-alpha' }],
     movingWalls: [
       { path: [[6, 3], [7, 3], [8, 3]], speed: 3.5, hazard: true },

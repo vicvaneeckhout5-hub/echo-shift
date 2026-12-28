@@ -2,6 +2,8 @@
 
 A 30-level Phaser puzzle adventure across five fractured dimensions. Record up to five seconds of movement and replay echoes to activate switches, cross timed gates, navigate portals, and reach each exit.
 
+Every level has a visible wall-and-gate separator: required switches only respond to echoes, and the gate is the only route between the starting area and exit. Optional rooms and portals stay within each side of those barriers.
+
 ## Requirements
 
 - Node.js 20.19+ or 22.12+
